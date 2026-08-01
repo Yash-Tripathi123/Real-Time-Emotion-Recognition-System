@@ -5,7 +5,12 @@ import cv2
 import base64
 import numpy as np
 
+from database import engine, SessionLocal
+from models import Base, EmotionLog
+
 app = FastAPI()
+
+Base.metadata.create_all(bind=engine)
 
 # Enable CORS
 app.add_middleware(
@@ -35,6 +40,8 @@ def home():
 
 @app.post("/detect-emotion")
 async def detect_emotion(data: dict):
+
+    db = SessionLocal()
 
     try:
 
@@ -123,33 +130,71 @@ async def detect_emotion(data: dict):
                     key=emotion_scores.get
                 )
 
+                confidence = round(
+                    emotion_scores[dominant_emotion] * 100,
+                    2
+                )
+
                 students.append({
                     "emotion": dominant_emotion,
+                    "confidence": confidence,
+                    "box": {
+                        "x": int(x),
+                        "y": int(y),
+                        "w": int(w),
+                        "h": int(h)
+                    },
                     "scores": emotion_scores
                 })
+                
+                log = EmotionLog(
+                    confidence=confidence,
+                    emotion=dominant_emotion,
+                    engagement=emotion_scores_map.get(
+                        dominant_emotion.lower(),
+                        50
+                    )
+                )
 
-                # Add emotion weight
+                db.add(log)
+                
                 total_score += emotion_scores_map.get(
                     dominant_emotion.lower(),
                     50
                 )
-
         # Calculate Engagement Score
         engagement = 0
+        overall_dominant_emotion = "None"
 
-        if len(students) > 0:
+        if students:
             engagement = round(
                 total_score / len(students),
                 2
             )
+    
+
+            emotion_count = {}
+
+            for student in students:
+                emotion = student["emotion"]
+                emotion_count[emotion] = emotion_count.get(emotion, 0) + 1
+
+            overall_dominant_emotion = max(
+                emotion_count,
+                key=emotion_count.get
+            )
+        db.commit()
 
         return {
             "students": students,
             "total_faces": len(students),
-            "engagement": engagement
+            "engagement": engagement,
+            "dominant_emotion": overall_dominant_emotion
         }
 
     except Exception as e:
+
+        db.rollback()
 
         print("ERROR:", str(e))
 
@@ -159,3 +204,37 @@ async def detect_emotion(data: dict):
             "total_faces": 0,
             "engagement": 0
         }
+        
+    finally:
+        db.close()
+
+
+@app.get("/history")
+def get_history():
+    db = SessionLocal()
+
+    try:
+        logs = (
+            db.query(EmotionLog)
+            .order_by(EmotionLog.timestamp.desc())
+            .limit(50)
+            .all()
+        )
+
+        history = []
+
+        for log in logs:
+            history.append({
+                "id": log.id,
+                "emotion": log.emotion,
+                "confidence": log.confidence,
+                "engagement": log.engagement,
+                "timestamp": log.timestamp
+            })
+
+        return history
+
+    finally:
+        db.close()
+
+    

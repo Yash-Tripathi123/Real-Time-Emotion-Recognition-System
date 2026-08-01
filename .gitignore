@@ -13,3 +13,5 @@ backend/__pycache__/
 
 # macOS
 .DS_Store
+
+backend/emotion.db
