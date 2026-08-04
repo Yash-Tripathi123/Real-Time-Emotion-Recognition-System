@@ -5,3 +5,4 @@ tensorflow==2.21.0
 opencv-contrib-python==4.13.0.92
 numpy==2.4.5
 SQLAlchemy==2.0.51
+pandas==3.0.3
