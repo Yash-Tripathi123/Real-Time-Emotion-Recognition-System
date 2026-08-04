@@ -34,7 +34,7 @@ const [history, setHistory] = useState([])
     try {
 
       const response = await fetch(
-        "http://127.0.0.1:8000/detect-emotion",
+        "https://emotion-recognition-backend-n34e.onrender.com/detect-emotion",
         {
           method: "POST",
           headers: {
@@ -62,7 +62,7 @@ setDominantEmotion(data.dominant_emotion || "")
   const fetchHistory = async () => {
     try {
       const response = await fetch(
-        "http://127.0.0.1:8000/history"
+        "https://emotion-recognition-backend-n34e.onrender.com/history"
       )
   
       const data = await response.json()
