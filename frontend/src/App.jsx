@@ -18,47 +18,86 @@ import { useEffect, useRef, useState } from "react"
 function App() {
 
   const webcamRef = useRef(null)
+  const requestInFlight = useRef(false)
+  const missedFrames = useRef(0)
 
   const [students, setStudents] = useState([])
 const [engagement, setEngagement] = useState(0)
 const [dominantEmotion, setDominantEmotion] = useState("")
 const [history, setHistory] = useState([])
-  const detectEmotion = async () => {
+const detectEmotion = async () => {
 
-    if (!webcamRef.current) return
+  if (!webcamRef.current || requestInFlight.current) return
 
-    const imageSrc = webcamRef.current.getScreenshot()
+  const imageSrc = webcamRef.current.getScreenshot()
 
-    if (!imageSrc) return
+  if (!imageSrc) return
 
-    try {
+  // Prevent multiple backend requests at the same time
+  if (requestInFlight.current) return
 
-      const response = await fetch(
-        "https://emotion-recognition-backend-n34e.onrender.com/detect-emotion",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            image: imageSrc,
-          }),
-        }
-      )
+  requestInFlight.current = true
 
-      const data = await response.json()
+  try {
 
-      console.log(data)
+    const response = await fetch(
+      "https://emotion-recognition-backend-n34e.onrender.com/detect-emotion",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          image: imageSrc,
+        }),
+      }
+    )
 
-      setStudents(data.students || [])
-setEngagement(data.engagement || 0)
-setDominantEmotion(data.dominant_emotion || "")
-
-    } catch (error) {
-
-      console.error(error)
+    if (!response.ok) {
+      throw new Error(`Detection request failed: ${response.status}`)
     }
+
+    const data = await response.json()
+
+    console.log(data)
+
+    const detectedStudents = data.students || []
+
+    // Face detected successfully
+    if (detectedStudents.length > 0) {
+
+      missedFrames.current = 0
+
+      setStudents(detectedStudents)
+      setEngagement(data.engagement ?? 0)
+      setDominantEmotion(data.dominant_emotion || "")
+
+    } else {
+
+      // Face was not detected in this frame
+      missedFrames.current += 1
+
+      // Keep previous result for a few missed frames
+      if (missedFrames.current >= 6) {
+
+        setStudents([])
+        setEngagement(0)
+        setDominantEmotion("")
+
+      }
+
+    }
+
+  } catch (error) {
+
+    console.error("Emotion detection error:", error)
+
+  } finally {
+
+    requestInFlight.current = false
+
   }
+}
   const fetchHistory = async () => {
     try {
       const response = await fetch(
