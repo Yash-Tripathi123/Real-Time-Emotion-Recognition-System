@@ -1,11 +1,13 @@
-import { Pie } from "react-chartjs-2"
-
+import { Doughnut } from "react-chartjs-2"
+import StudentRegistration from "./StudentRegistration"
 import {
   Chart as ChartJS,
   ArcElement,
   Tooltip,
   Legend,
 } from "chart.js"
+
+
 
 ChartJS.register(
   ArcElement,
@@ -21,10 +23,20 @@ function App() {
   const requestInFlight = useRef(false)
   const missedFrames = useRef(0)
 
-  const [students, setStudents] = useState([])
+const [students, setStudents] = useState([])
+const [studentsList, setStudentsList] = useState([])
 const [engagement, setEngagement] = useState(0)
 const [dominantEmotion, setDominantEmotion] = useState("")
 const [history, setHistory] = useState([])
+const [recognizedStudent, setRecognizedStudent] = useState(null)
+const [recognitionMessage, setRecognitionMessage] = useState("")
+const [attendance, setAttendance] = useState([])
+const [cameraStarted, setCameraStarted] = useState(false)
+const [activePage, setActivePage] = useState("dashboard")
+const [frameSize, setFrameSize] = useState({
+  width: 1280,
+  height: 720
+})
 const detectEmotion = async () => {
 
   if (!webcamRef.current || requestInFlight.current) return
@@ -62,6 +74,12 @@ const detectEmotion = async () => {
     console.log(data)
 
     const detectedStudents = data.students || []
+    if (data.frame_width && data.frame_height) {
+      setFrameSize({
+        width: data.frame_width,
+        height: data.frame_height
+      })
+    }
 
     // Face detected successfully
     if (detectedStudents.length > 0) {
@@ -98,37 +116,170 @@ const detectEmotion = async () => {
 
   }
 }
-  const fetchHistory = async () => {
+
+const recognizeStudent = async () => {
+
+  if (!webcamRef.current) {
+    return
+  }
+
+  try {
+
+    const image = webcamRef.current.getScreenshot()
+
+    if (!image) {
+      return
+    }
+
+    const response = await fetch(
+      "http://127.0.0.1:8000/recognize-student",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          image: image
+        })
+      }
+    )
+
+    const data = await response.json()
+
+    if (data.student) {
+
+      setRecognizedStudent(data.student)
+    
+      setRecognitionMessage(
+        "Student recognized successfully"
+      )
+    
+      // Mark attendance
+      const attendanceResponse = await fetch(
+        "http://127.0.0.1:8000/mark-attendance",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            student_id: data.student.id
+          })
+        }
+      )
+    
+      const attendanceData = await attendanceResponse.json()
+    
+      if (attendanceData.message) {
+        setRecognitionMessage(
+          `${data.student.name}: ${attendanceData.message} ✅`
+        )
+      }
+    
+    } else {
+
+      setRecognizedStudent(null)
+
+      setRecognitionMessage(
+        data.message || "Student not recognized"
+      )
+    }
+
+  } catch (error) {
+
+    console.error(
+      "Recognition error:",
+      error
+    )
+
+    setRecognitionMessage(
+      "Recognition failed"
+    )
+  }
+}
+const fetchHistory = async () => {
+  try {
+    const response = await fetch(
+      "https://emotion-recognition-backend-n34e.onrender.com/history"
+    )
+
+    if (!response.ok) {
+      throw new Error(`History request failed: ${response.status}`)
+    }
+
+    const data = await response.json()
+
+    console.log("HISTORY API RESPONSE:", data)
+
+    if (Array.isArray(data)) {
+      setHistory(data)
+    } else if (Array.isArray(data.history)) {
+      setHistory(data.history)
+    } else {
+      console.error("Unexpected history format:", data)
+      setHistory([])
+    }
+  } catch (error) {
+    console.error("History fetch error:", error)
+    setHistory([])
+  }
+}
+
+  const fetchAttendance = async () => {
+
     try {
+  
       const response = await fetch(
-        "https://emotion-recognition-backend-n34e.onrender.com/history"
+        "http://127.0.0.1:8000/attendance"
       )
   
       const data = await response.json()
   
-      setHistory(data)
+      setAttendance(data)
   
     } catch (error) {
-      console.error(error)
+  
+      console.error(
+        "Attendance fetch error:",
+        error
+      )
+  
     }
   }
 
-  useEffect(() => {
+const fetchStudents = async () => {
+  try {
+    const response = await fetch("http://127.0.0.1:8000/students")
 
-    // Run once when the page loads
+    if (!response.ok) {
+      throw new Error("Failed to fetch students")
+    }
+
+    const data = await response.json()
+    setStudentsList(data)
+  } catch (error) {
+    console.error("Student fetch error:", error)
+  }
+}
+
+
+useEffect(() => {
+  fetchHistory()
+  fetchAttendance()
+  fetchStudents()
+}, [])
+  
+  useEffect(() => {
+    if (!cameraStarted) return
+  
     detectEmotion()
-    fetchHistory()
   
     const interval = setInterval(() => {
-  
       detectEmotion()
-      fetchHistory()
-  
     }, 3000)
   
     return () => clearInterval(interval)
-  
-  }, [])
+  }, [cameraStarted])
 
   const emotionCounts = {}
 
@@ -175,46 +326,246 @@ const mostCommonEmotion =
       )
     : "None"
 
-const chartData = {
-  labels: Object.keys(emotionCounts),
-  datasets: [
-    {
-      data: Object.values(emotionCounts),
-      backgroundColor: [
-        "#06b6d4",
-        "#3b82f6",
-        "#8b5cf6",
-        "#ec4899",
-        "#f59e0b",
-        "#ef4444",
+    const chartData = {
+      labels: Object.keys(emotionFrequency),
+      datasets: [
+        {
+          data: Object.values(emotionFrequency),
+          backgroundColor: [
+            "#06b6d4",
+            "#3b82f6",
+            "#8b5cf6",
+            "#ec4899",
+            "#f59e0b",
+            "#ef4444",
+            "#22c55e",
+          ],
+        },
       ],
-    },
-  ],
-}
+    }
 
-  return (
+    return (
+      <div className="min-h-screen text-white bg-slate-950">
+    
+        {/* Sidebar */}
+        <aside className="fixed left-0 top-0 h-screen w-72 bg-slate-900 border-r border-slate-800 p-6 z-50">
+    
+          {/* Project Name */}
+          <div className="mb-10">
+            <div className="flex items-center gap-3">
+    
+              <div className="w-11 h-11 rounded-xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center text-2xl">
+                🧠
+              </div>
+    
+              <div>
+                <h1 className="text-lg font-bold text-cyan-400 leading-tight">
+                  Real-Time Emotion
+                </h1>
+    
+                <p className="text-xs text-gray-400">
+                  Recognition System
+                </p>
+              </div>
+    
+            </div>
+    
+            <p className="text-xs text-gray-500 mt-3">
+              Classroom Mood Analysis
+            </p>
+          </div>
+    
+          {/* Navigation */}
+          <nav className="space-y-2">
+    
+            <button
+              onClick={() => setActivePage("dashboard")}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left ${
+                activePage === "dashboard"
+                  ? "bg-cyan-500/15 text-cyan-400"
+                  : "text-gray-400 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              🏠
+              <span>Dashboard</span>
+            </button>
+    
+            <button
+              onClick={() => setActivePage("students")}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left ${
+                activePage === "students"
+                  ? "bg-cyan-500/15 text-cyan-400"
+                  : "text-gray-400 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              👨‍🎓
+              <span>Students</span>
+            </button>
+    
+            <button
+              onClick={() => setActivePage("attendance")}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left ${
+                activePage === "attendance"
+                  ? "bg-cyan-500/15 text-cyan-400"
+                  : "text-gray-400 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              📋
+              <span>Attendance</span>
+            </button>
+    
+            <button
+              onClick={() => setActivePage("analytics")}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left ${
+                activePage === "analytics"
+                  ? "bg-cyan-500/15 text-cyan-400"
+                  : "text-gray-400 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              📊
+              <span>Analytics</span>
+            </button>
+    
+          </nav>
+    
+          {/* System Status */}
+          <div className="absolute bottom-6 left-6 right-6">
+            <div className="bg-slate-800 rounded-xl p-4 border border-slate-700">
+    
+              <div className="flex items-center gap-2">
+    
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    cameraStarted
+                      ? "bg-green-400 animate-pulse"
+                      : "bg-gray-500"
+                  }`}
+                ></span>
+    
+                <span className="text-sm text-gray-300">
+                  {cameraStarted ? "Camera Active" : "System Ready"}
+                </span>
+    
+              </div>
+    
+            </div>
+          </div>
+    
+        </aside>
+    
+        {/* Main Content */}
+        <main className="ml-72 min-h-screen">
+    
+          {/* Top Header */}
+          <header className="h-20 border-b border-slate-800 bg-slate-950 flex items-center justify-between px-8">
+    
+            <div>
+              <h2 className="text-xl font-semibold text-white">
+                {activePage === "dashboard" && "Dashboard"}
+                {activePage === "students" && "Student Management"}
+                {activePage === "attendance" && "Attendance"}
+                {activePage === "analytics" && "Analytics"}
+              </h2>
+    
+              <p className="text-sm text-gray-500">
+                Real-Time Emotion Recognition System for Classroom Mood Analysis
+              </p>
+            </div>
+    
+            <div className="flex items-center gap-3">
+    
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  cameraStarted
+                    ? "bg-green-400 animate-pulse"
+                    : "bg-gray-500"
+                }`}
+              ></span>
+    
+              <span className="text-sm text-gray-400">
+                {cameraStarted ? "Live" : "Ready"}
+              </span>
+    
+            </div>
+    
+          </header>
+    
+          <div className="p-6">
+             {/* Students Page */}
+  {activePage === "students" && (
+    <div className="space-y-6">
 
-    <div className="min-h-screen text-white bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900">
+      <div>
+        <h1 className="text-3xl font-bold text-cyan-400">
+          Student Management
+        </h1>
 
-<div className="fixed top-0 left-0 right-0 h-20 bg-slate-900/70 backdrop-blur-xl border-b border-slate-700 flex items-center justify-between px-8 z-50">
+        <p className="text-gray-400 mt-2">
+          Register students for face recognition and attendance.
+        </p>
+      </div>
 
-<h1 className="text-3xl font-bold text-cyan-400">
-  🤖 Emotion AI Dashboard
-</h1>
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+        <h2 className="text-xl font-semibold mb-4">
+          Register a Student
+        </h2>
 
-<div className="flex items-center gap-6">
+        <StudentRegistration webcamRef={webcamRef} />
+      </div>
 
-  <div className="flex items-center gap-2">
-    <div className="w-3 h-3 rounded-full bg-green-500 animate-pulse"></div>
-    <span>LIVE</span>
+<div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+  <div className="flex items-center justify-between mb-4">
+    <h2 className="text-xl font-semibold text-white">
+      Registered Students
+    </h2>
+
+    <button
+      onClick={fetchStudents}
+      className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-600 text-white"
+    >
+      Refresh
+    </button>
   </div>
 
+  {studentsList.length === 0 ? (
+    <p className="text-gray-400">
+      No registered students found.
+    </p>
+  ) : (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left">
+        <thead>
+          <tr className="text-gray-400 border-b border-slate-700">
+            <th className="p-3">Name</th>
+            <th className="p-3">Roll Number</th>
+            <th className="p-3">Registered On</th>
+          </tr>
+        </thead>
+        <tbody>
+          {studentsList.map((student) => (
+            <tr key={student.id} className="border-b border-slate-800">
+              <td className="p-3">{student.name}</td>
+              <td className="p-3">{student.roll_number}</td>
+              <td className="p-3">
+                {student.created_at
+                  ? new Date(student.created_at).toLocaleDateString()
+                  : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
 </div>
 
-</div>
+
+    </div>
+  )}
+
+          <div style={{ display: activePage === "dashboard" ? "block" : "none" }}>
 
       {/* Main Content */}
-      <div className="flex-1 p-8 mt-24">
 
       <div className="mb-10">
 
@@ -276,12 +627,50 @@ const chartData = {
 
     <div className="relative w-full">
 
+    {cameraStarted ? (
   <Webcam
     ref={webcamRef}
     screenshotFormat="image/jpeg"
     audio={false}
-    className="rounded-3xl w-full h-72 object-cover border-4 border-cyan-400 shadow-2xl shadow-cyan-500/30"
+    className="rounded-3xl w-full h-[450px] object-cover border-4 border-cyan-400 shadow-2xl shadow-cyan-500/30"
   />
+) : (
+  <div className="h-[450px] rounded-3xl border-2 border-dashed border-slate-600 bg-slate-950 flex flex-col items-center justify-center">
+    <div className="text-6xl mb-4">📷</div>
+
+    <h3 className="text-xl font-semibold text-white">
+      Camera is currently off
+    </h3>
+
+    <p className="text-gray-400 mt-2">
+      Start the camera to begin classroom monitoring
+    </p>
+  </div>
+)}
+<div className="flex justify-center gap-4 mt-6">
+
+{!cameraStarted ? (
+  <button
+    onClick={() => setCameraStarted(true)}
+    className="px-8 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-600 text-white font-semibold shadow-lg shadow-cyan-500/20 transition-all"
+  >
+    📷 Start Classroom Camera
+  </button>
+) : (
+  <button
+    onClick={() => {
+      setCameraStarted(false)
+      setStudents([])
+      setEngagement(0)
+      setDominantEmotion("")
+    }}
+    className="px-8 py-3 rounded-xl bg-red-500 hover:bg-red-600 text-white font-semibold shadow-lg shadow-red-500/20 transition-all"
+  >
+    🛑 Stop Camera
+  </button>
+)}
+
+</div>
 
   {students.map((student, index) => {
 
@@ -294,12 +683,12 @@ const chartData = {
       <div
       key={index}
       className="absolute border-2 border-green-400 rounded-md shadow-lg shadow-green-400/50"
-        style={{
-          left: `${box.x}px`,
-          top: `${box.y}px`,
-          width: `${box.w}px`,
-          height: `${box.h}px`
-        }}
+      style={{
+        left: `${(box.x / frameSize.width) * 100}%`,
+        top: `${(box.y / frameSize.height) * 100}%`,
+        width: `${(box.w / frameSize.width) * 100}%`,
+        height: `${(box.h / frameSize.height) * 100}%`
+      }}
       >
 
         <div className="absolute -top-8 left-0 bg-green-500 text-white text-xs px-2 py-1 rounded">
@@ -395,18 +784,95 @@ const chartData = {
   <h2 className="text-2xl font-semibold mb-6">
     Emotion Analytics
   </h2>
+  {Object.keys(emotionFrequency).length > 0 ? (
 
-  {Object.keys(emotionCounts).length > 0 ? (
+<div className="flex items-center justify-center gap-16 py-4">
 
-    <div className="h-72">
-      <Pie
-        data={chartData}
-        options={{
-          responsive: true,
-          maintainAspectRatio: false,
-        }}
-      />
-    </div>
+{/* Doughnut Chart */}
+<div className="relative h-72 w-72 flex items-center justify-center">
+
+  <Doughnut
+    data={chartData}
+    options={{
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: "70%",
+      plugins: {
+        legend: {
+          display: false,
+        },
+      },
+    }}
+  />
+
+  {/* Center Text */}
+  <div className="absolute text-center pointer-events-none">
+    <p className="text-3xl font-bold text-white">
+      {totalRecords}
+    </p>
+
+    <p className="text-sm text-gray-400">
+      Detections
+    </p>
+  </div>
+
+</div>
+
+
+{/* Emotion Breakdown */}
+<div className="space-y-4 min-w-[220px]">
+
+  {Object.entries(emotionFrequency).map(
+    ([emotion, count]) => {
+
+      const percentage = (
+        (count / totalRecords) * 100
+      ).toFixed(1)
+
+      return (
+        <div
+          key={emotion}
+          className="flex items-center justify-between gap-8"
+        >
+
+          <div className="flex items-center gap-3">
+
+          <div
+  className="w-3 h-3 rounded-full"
+  style={{
+    backgroundColor:
+      chartData.datasets[0].backgroundColor[
+        Object.keys(emotionFrequency).indexOf(emotion)
+      ],
+  }}
+></div>
+
+            <span className="text-gray-300 capitalize">
+              {emotion}
+            </span>
+
+          </div>
+
+          <div className="flex items-center gap-3">
+
+            <span className="text-white font-semibold">
+              {count}
+            </span>
+
+            <span className="text-gray-500 text-sm">
+              {percentage}%
+            </span>
+
+          </div>
+
+        </div>
+      )
+    }
+  )}
+
+</div>
+
+</div>
 
   ) : (
 
@@ -417,7 +883,124 @@ const chartData = {
   )}
 
 </div>
+<StudentRegistration
+  webcamRef={webcamRef}
+/>
+<div className="mt-10 bg-gray-900 rounded-2xl p-6 shadow-lg">
 
+  <h2 className="text-2xl font-semibold mb-6 text-white">
+    Attendance
+  </h2>
+
+  {attendance.length === 0 ? (
+
+    <p className="text-gray-400">
+      No attendance records yet.
+    </p>
+
+  ) : (
+
+    <div className="overflow-x-auto">
+
+      <table className="w-full text-white">
+
+        <thead>
+          <tr className="border-b border-gray-700">
+
+            <th className="p-3 text-left">
+              Name
+            </th>
+
+            <th className="p-3 text-left">
+              Roll Number
+            </th>
+
+            <th className="p-3 text-left">
+              Date
+            </th>
+
+            <th className="p-3 text-left">
+              Status
+            </th>
+
+          </tr>
+        </thead>
+
+        <tbody>
+
+          {attendance.map((item) => (
+
+            <tr
+              key={item.id}
+              className="border-b border-gray-800"
+            >
+
+              <td className="p-3">
+                {item.name}
+              </td>
+
+              <td className="p-3">
+                {item.roll_number}
+              </td>
+
+              <td className="p-3">
+                {item.date}
+              </td>
+
+              <td className="p-3 text-green-400">
+                {item.status}
+              </td>
+
+            </tr>
+
+          ))}
+
+        </tbody>
+
+      </table>
+
+    </div>
+
+  )}
+
+</div>
+
+<div className="mt-6 bg-gray-900 rounded-2xl p-6">
+
+  <h2 className="text-xl font-semibold text-white mb-4">
+    Face Recognition Test
+  </h2>
+
+  <button
+    onClick={recognizeStudent}
+    className="px-6 py-3 rounded-xl bg-purple-500 hover:bg-purple-600 text-white font-semibold"
+  >
+    Recognize Student
+  </button>
+
+  {recognitionMessage && (
+    <p className="mt-4 text-cyan-400">
+      {recognitionMessage}
+    </p>
+  )}
+
+  {recognizedStudent && (
+    <div className="mt-4 text-white">
+      <p>
+        Name: <span className="font-semibold">
+          {recognizedStudent.name}
+        </span>
+      </p>
+
+      <p>
+        Roll Number: <span className="font-semibold">
+          {recognizedStudent.roll_number}
+        </span>
+      </p>
+    </div>
+  )}
+
+</div>
 {/* HISTORY */}
 
 <div className="lg:col-span-3 bg-gray-900 rounded-2xl p-6 shadow-lg">
@@ -441,7 +1024,7 @@ const chartData = {
 
       <tbody>
 
-        {history.map((item) => (
+      {history.slice(0, 10).map((item) => (
 
           <tr
             key={item.id}
@@ -470,16 +1053,15 @@ const chartData = {
 
       </tbody>
 
-    </table>
-
-  </div>
-
-</div>
-
+      </table>
+      </div>
 </div>
 </div>
 </div>
-  )
+</div>
+</main>
+</div>
+)
 }
 
 export default App
